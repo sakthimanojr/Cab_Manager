@@ -12,7 +12,7 @@ import { analyzePhoto } from './services/photoService.js';
 import { reverseGeocode } from './services/locationService.js';
 
 const TZ = process.env.TZ || 'Asia/Kolkata';
-const IDLE = Number(process.env.ADMIN_IDLE_MIN || 15);
+const IDLE = Math.max(1, parseInt(process.env.ADMIN_IDLE_MIN, 10) || 15);
 const db = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 db.on('connect', c => c.query(`set timezone='${TZ}'`));
 fs.mkdirSync('uploads/tmp', { recursive: true });
@@ -29,7 +29,9 @@ app.use(express.json());
 const up = multer({ dest: 'uploads/tmp', limits: { fileSize: 25e6 } });
 const http = (s, m, extra) => Object.assign(new Error(m), { status: s, extra });
 const audit = (action, entity, id, detail) => db.query('insert into audit_logs(action,entity,entity_id,detail) values($1,$2,$3,$4)', [action, entity, id, detail || {}]).catch(() => { });
-const vid = async () => (await db.query('select min(id) id from vehicles')).rows[0].id;
+const ensureVeh = async () => (await db.query('select id,fuel_type from vehicles order by id limit 1')).rows[0]
+  || (await db.query("insert into vehicles(reg_no) values('SET-REG-NO') returning id,fuel_type")).rows[0];
+const vid = async () => (await ensureVeh()).id;
 
 /* ---------- app & admin auth: bcrypt hash on server, short-lived signed token, rate-limited ---------- */
 const sign = () => jwt.sign({ admin: true }, process.env.JWT_SECRET || 'secret', { expiresIn: IDLE * 60 });
@@ -42,7 +44,7 @@ app.get('/api/config', (q, r) => r.json({ idleMinutes: IDLE }));
 app.post('/api/app/verify', async (q, r) => {
   const f = appFails.get(q.ip) || { n: 0, t: 0 };
   if (f.n >= 10 && Date.now() - f.t < 15 * 60e3) throw http(429, 'Too many attempts. Try again in 15 minutes.');
-  const inputPw = q.body.password || '';
+  const inputPw = String(q.body?.password || '');
   const envAppPw = process.env.APP_PASSWORD || 'Sakthi@123';
   const row = (await db.query("select value from admin_settings where key='app_pw_hash'")).rows[0];
   let ok = row?.value ? await bcrypt.compare(inputPw, row.value) : false;
@@ -61,7 +63,7 @@ app.post('/api/app/verify', async (q, r) => {
 app.post('/api/admin/verify', async (q, r) => {
   const f = fails.get(q.ip) || { n: 0, t: 0 };
   if (f.n >= 5 && Date.now() - f.t < 15 * 60e3) throw http(429, 'Too many attempts. Try again in 15 minutes.');
-  const inputPw = q.body.password || '';
+  const inputPw = String(q.body?.password || '');
   const envAdminPw = process.env.ADMIN_INITIAL_PASSWORD || process.env.ADMIN_PASSWORD || 'Sakthi@143';
   const row = (await db.query("select value from admin_settings where key='pw_hash'")).rows[0];
   let ok = row?.value ? await bcrypt.compare(inputPw, row.value) : false;
@@ -76,7 +78,7 @@ app.post('/api/admin/verify', async (q, r) => {
 app.post('/api/admin/ping', admin, (q, r) => r.json({ token: sign() }));
 app.post('/api/admin/logout', (q, r) => r.json({ ok: true }));
 app.post('/api/admin/change-password', admin, async (q, r) => {
-  const { current, next } = q.body;
+  const { current, next } = q.body || {};
   const hash = (await db.query("select value from admin_settings where key='pw_hash'")).rows[0]?.value;
   if (!(await bcrypt.compare(current || '', hash || ''))) throw http(401, 'Current password is incorrect');
   if (!next || next.length < 8) throw http(400, 'New password must be at least 8 characters');
@@ -84,7 +86,7 @@ app.post('/api/admin/change-password', admin, async (q, r) => {
   audit('password_changed', 'admin'); r.json({ ok: true });
 });
 app.post('/api/admin/change-app-password', admin, async (q, r) => {
-  const { next } = q.body;
+  const { next } = q.body || {};
   if (!next || next.length < 6) throw http(400, 'App password must be at least 6 characters');
   await db.query("insert into admin_settings(key,value) values('app_pw_hash',$1) on conflict(key) do update set value=$1", [await bcrypt.hash(next, 12)]);
   audit('app_password_changed', 'admin'); r.json({ ok: true });
@@ -148,10 +150,14 @@ async function intake(req, kind, act) {
 const savePhoto = (c, id, kind, dest, sha, a) => c.query('insert into trip_photos(trip_id,kind,file_path,sha256,taken_at,extracted) values($1,$2,$3,$4,$5,$6)', [id, kind, dest, sha, a.takenAt, a]);
 
 app.post('/api/trips/start', up.single('photo'), async (q, r) => {
-  const veh = (await db.query('select id,fuel_type from vehicles order by id limit 1')).rows[0];
+  const veh = await ensureVeh();
   if ((await db.query("select 1 from trips where status='In Progress' and vehicle_id=$1", [veh.id])).rowCount) throw http(409, 'A trip is already in progress. End it before starting another.');
-  let did = q.body.driver_id;
-  if (!did) { const d = await db.query("select id from drivers where status='Active'"); if (d.rowCount === 1) did = d.rows[0].id; else throw http(422, 'Select a driver', { need: ['driver'] }); }
+  let did = q.body?.driver_id;
+  if (!did) {
+    let d = await db.query("select id from drivers where status='Active'");
+    if (!d.rowCount && !(await db.query('select 1 from drivers')).rowCount) d = await db.query("insert into drivers(name) values('Driver 1') returning id");
+    if (d.rowCount === 1) did = d.rows[0].id; else throw http(422, 'Select a driver', { need: ['driver'] });
+  }
   const { sha, a, dest, place } = await intake(q, 'start');
   const c = await db.connect();
   try {
@@ -295,7 +301,7 @@ async function mileage() {   // verified mileage only: full-tank to full-tank, n
   return out;
 }
 app.get('/api/fuel/mileage', async (q, r) => r.json(await mileage()));
-app.get('/api/vehicles', async (q, r) => r.json((await db.query('select * from vehicles order by id')).rows));
+app.get('/api/vehicles', async (q, r) => { await ensureVeh(); r.json((await db.query('select * from vehicles order by id')).rows); });
 app.get('/api/drivers', async (q, r) => r.json((await db.query('select * from drivers order by id')).rows));
 app.put('/api/vehicles/:id', admin, async (q, r) => {
   const cols = ['reg_no', 'make', 'model', 'fuel_type', 'tank_capacity', 'current_odometer', 'insurance_expiry', 'permit_expiry', 'puc_expiry'];
