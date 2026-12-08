@@ -18,6 +18,13 @@ db.on('connect', c => c.query(`set timezone='${TZ}'`));
 fs.mkdirSync('uploads/tmp', { recursive: true });
 const app = express();
 app.set('trust proxy', 1);
+app.use((q, r, n) => {
+  r.setHeader('Access-Control-Allow-Origin', '*');
+  r.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
+  r.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization,X-App-Token');
+  if (q.method === 'OPTIONS') return r.sendStatus(204);
+  n();
+});
 app.use(express.json());
 const up = multer({ dest: 'uploads/tmp', limits: { fileSize: 25e6 } });
 const http = (s, m, extra) => Object.assign(new Error(m), { status: s, extra });

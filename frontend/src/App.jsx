@@ -8,19 +8,21 @@ const setAppTok = t => { APP_TOKEN = t; t ? localStorage.setItem('app_tok', t) :
 let TOKEN = sessionStorage.getItem('adm') || '';
 const setTok = t => { TOKEN = t; t ? sessionStorage.setItem('adm', t) : sessionStorage.removeItem('adm'); };
 
+const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+
 async function api(p, o = {}) {
   const isForm = o.body instanceof FormData;
   const headers = {
     ...(o.body && !isForm ? { 'Content-Type': 'application/json' } : {}),
     ...(TOKEN ? { Authorization: 'Bearer ' + TOKEN } : (APP_TOKEN ? { 'X-App-Token': APP_TOKEN } : {}))
   };
-  const r = await fetch('/api' + p, { ...o, headers, body: o.body && !isForm ? JSON.stringify(o.body) : o.body });
+  const r = await fetch(`${API_BASE}/api` + p, { ...o, headers, body: o.body && !isForm ? JSON.stringify(o.body) : o.body });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || 'Request failed'), { status: r.status, data: j });
   return j;
 }
 async function download(p, name) {
-  const r = await fetch('/api' + p, { headers: TOKEN ? { Authorization: 'Bearer ' + TOKEN } : {} });
+  const r = await fetch(`${API_BASE}/api` + p, { headers: TOKEN ? { Authorization: 'Bearer ' + TOKEN } : {} });
   if (!r.ok) return alert('Export failed');
   const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = name; a.click();
 }
@@ -216,7 +218,7 @@ function Pay({ t, done }) {
     <form className="f" style={{ marginTop: 8 }} onSubmit={e => { e.preventDefault(); run(() => api('/payments', { method: 'POST', body: { trip_id: t.id, amount: amt, method: m } })); setA(''); }}>
       <label>Payment received (₹)<input type="number" required value={amt} onChange={e => setA(e.target.value)} /></label>
       <label>Method<select value={m} onChange={e => setM(e.target.value)}>{['Cash', 'UPI', 'Bank Transfer', 'Other'].map(x => <option key={x}>{x}</option>)}</select></label><button className="b">Add payment</button></form>
-    <p>{t.flags?.length ? 'Flags: ' + t.flags.join(', ') + ' · ' : ''}<a href={`/api/trips/${t.id}/photo/start`} target="_blank">Start photo</a> · <a href={`/api/trips/${t.id}/photo/end`} target="_blank">End photo</a></p>
+    <p>{t.flags?.length ? 'Flags: ' + t.flags.join(', ') + ' · ' : ''}<a href={`${API_BASE}/api/trips/${t.id}/photo/start`} target="_blank" rel="noreferrer">Start photo</a> · <a href={`${API_BASE}/api/trips/${t.id}/photo/end`} target="_blank" rel="noreferrer">End photo</a></p>
     {err && <p className="err">{err}</p>}</div>;
 }
 
