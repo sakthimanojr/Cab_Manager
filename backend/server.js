@@ -124,8 +124,10 @@ async function intake(req, kind, act) {
   const lat = parseFloat(b.lat), lng = parseFloat(b.lng), hasLoc = Number.isFinite(lat) && Number.isFinite(lng);
   if (!hasLoc && b.no_location !== '1') { fs.unlinkSync(req.file.path); throw http(422, 'Location is needed', { need: ['location'] }); }
 
-  const a = await analyzePhoto(req.file.path);               // odometer only
-  if (b.odometer) { a.odometer = { value: Number(b.odometer), confidence: 100, method: 'manual', verified: true }; a.flags = a.flags.filter(f => f !== 'odometer_low_confidence'); }
+  const hasManualOdo = b.odometer !== undefined && b.odometer !== '';
+  const a = hasManualOdo
+    ? { flags: [], odometer: { value: Number(b.odometer), confidence: 100, method: 'manual', verified: true } }
+    : await analyzePhoto(req.file.path);               // skip OCR when driver already confirmed odometer
   if (!a.odometer?.verified) { fs.unlinkSync(req.file.path); throw http(422, 'Please confirm the odometer', { need: ['odometer'], extracted: a }); }
 
   if (b.odo_ok === '1') a.flags.push('odometer_unusual');     // driver confirmed an unusual reading

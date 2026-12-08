@@ -90,7 +90,7 @@ function TripLog() {
     p => res({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: Math.round(p.coords.accuracy) }),
     () => res(null), { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }) : res(null));
   async function send(kind, file, extra = {}) {
-    setB('Reading the odometer…'); setM(''); setNoLoc(null);
+    setB(extra.odometer ? 'Saving trip…' : 'Reading the odometer…'); setM(''); setNoLoc(null);
     try {
       const fd = new FormData(); fd.append('photo', file);
       Object.entries(extra).forEach(([k, v]) => v !== undefined && v !== '' && fd.append(k, v));
@@ -100,7 +100,7 @@ function TripLog() {
       else setFare({ trip: t, fare: '', recv: '', method: 'Cash', notes: '', err: '' });
     } catch (e) {
       if (e.status === 422 && e.data.need) { setRev({ kind, file, extra, ...e.data }); setV({ odometer: e.data.extracted?.odometer?.value || '' }); }
-      else setM(e.message);
+      else { if (e.status === 409) setRev(null); setM(e.message); }
     }
     setB(false);
   }
@@ -193,11 +193,12 @@ function TripLog() {
         <button className="b" style={{ background: '#f1f5f9', color: '#475569' }} onClick={() => send(noLoc.kind, noLoc.file, { no_location: '1', client_time: noLoc.clientTime })}>Continue without location</button>{' '}
         <button className="b" style={{ background: 'transparent', color: '#64748b' }} onClick={() => setNoLoc(null)}>Cancel</button></p></div>}
     {rev && <div className="card"><b>🔍 Please confirm extracted reading</b>
+      {rev.warn && <p className="orange" style={{ marginTop: 8, fontWeight: 600 }}>⚠️ {rev.warn} Click Confirm &amp; Save to proceed anyway.</p>}
       <p><img alt="uploaded" src={URL.createObjectURL(rev.file)} style={{ maxWidth: '100%', maxHeight: 240, borderRadius: 12, border: '1px solid #cbd5e1' }} /></p>
-      <form className="f" onSubmit={e => { e.preventDefault(); send(rev.kind, rev.file, { ...rev.extra, ...vals }); }}>
+      <form className="f" onSubmit={e => { e.preventDefault(); send(rev.kind, rev.file, { ...rev.extra, ...vals, ...(rev.warn ? { odo_ok: '1' } : {}) }); }}>
         {rev.need.includes('odometer') && <label>Odometer (km) — check against photo<input required type="number" value={vals.odometer || ''} onChange={e => setV({ ...vals, odometer: e.target.value })} /></label>}
         {rev.need.includes('driver') && <label>Driver<select required onChange={e => setV({ ...vals, driver_id: e.target.value })}><option value="">Select</option>{drivers.filter(d => d.status === 'Active').map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>}
-        <button className="b">Confirm &amp; Save</button><button type="button" className="b" style={{ background: '#f1f5f9', color: '#475569' }} onClick={() => setRev(null)}>Cancel</button></form></div>}
+        <button className="b" disabled={!!busy}>{busy ? 'Saving…' : 'Confirm & Save'}</button><button type="button" className="b" disabled={!!busy} style={{ background: '#f1f5f9', color: '#475569' }} onClick={() => setRev(null)}>Cancel</button></form></div>}
     <div className="card scroll"><table><thead><tr><th>Trip</th><th>Date</th><th>Driver</th><th>Start → End</th><th>Odometer</th><th>km</th><th>Duration</th><th>Fare</th><th>Received</th><th>Pending</th><th>Payment</th><th>Status</th><th>Action</th></tr></thead><tbody>
       {trips.map(t => <React.Fragment key={t.id}>
         <tr><td><b>{t.trip_code}</b></td><td>{t.start_time && new Date(t.start_time).toLocaleDateString('en-IN')}</td><td>{t.driver}</td>
